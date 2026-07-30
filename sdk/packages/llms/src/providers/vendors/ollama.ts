@@ -57,14 +57,18 @@ export function readOllamaNumCtx(context: GatewayProviderContext): number {
 }
 
 /**
- * Time to wait for the response to start when no timeout is configured.
- * Matches the pre-SDK-migration Ollama handler default.
+ * Time to wait for the response to *start* when no timeout is configured.
+ * Local Ollama servers can take a while before the first token: loading a
+ * large model into memory (cold start) plus processing a long prompt can
+ * easily exceed 30s, so we default to 5 minutes. The timer only bounds the
+ * time until the response starts streaming — body streaming is never
+ * interrupted (see {@link withOllamaResponseTimeout}).
  */
-export const OLLAMA_DEFAULT_TIMEOUT_MS = 30_000;
+export const OLLAMA_DEFAULT_TIMEOUT_MS = 300_000;
 
 /**
- * Read the configured request timeout, mirroring the legacy handler's
- * `requestTimeoutMs || 30000` (zero/invalid values fall back to the default).
+ * Read the configured request timeout (zero/invalid values fall back to the
+ * default).
  */
 export function readOllamaTimeoutMs(
 	config: GatewayResolvedProviderConfig,

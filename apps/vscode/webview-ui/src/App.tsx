@@ -1,15 +1,13 @@
 import type { Boolean, EmptyRequest } from "@shared/proto/cline/common"
-import { useCallback, useEffect } from "react"
-import AccountView from "./components/account/AccountView"
+import { useCallback, useEffect, useRef } from "react"
 import ChatView from "./components/chat/ChatView"
 import HistoryView from "./components/history/HistoryView"
 import MarketplaceView from "./components/marketplace/MarketplaceView"
 import McpView from "./components/mcp/configuration/McpConfigurationView"
-import { openClinePassSubscriptionIfPending } from "./components/onboarding/clinePassSubscribe"
-import OnboardingView from "./components/onboarding/OnboardingView"
+import { useApiConfigurationHandlers } from "./components/settings/utils/useApiConfigurationHandlers"
 import SettingsView from "./components/settings/SettingsView"
+import WelcomeView from "./components/welcome/WelcomeView"
 import WorktreesView from "./components/worktrees/WorktreesView"
-import { useClineAuth } from "./context/ClineAuthContext"
 import { useExtensionState } from "./context/ExtensionStateContext"
 import { Providers } from "./Providers"
 import { UiServiceClient } from "./services/grpc-client"
@@ -28,19 +26,19 @@ const AppContent = () => {
 		showAccount,
 		showWorktrees,
 		showAnnouncement,
+		apiConfiguration,
 		setShowAnnouncement,
 		setShouldShowAnnouncement,
 		closeMcpView,
 		navigateToHistory,
 		hideSettings,
 		hideHistory,
-		hideAccount,
 		hideWorktrees,
 		closeMarketplaceView,
 		hideAnnouncement,
 	} = useExtensionState()
 
-	const { clineUser, organizations, activeOrganization } = useClineAuth()
+	const { handleFieldsChange } = useApiConfigurationHandlers()
 
 	const showUpdateAnnouncementModal = useCallback(() => {
 		setShowAnnouncement(true)
@@ -53,6 +51,25 @@ const AppContent = () => {
 			})
 	}, [setShouldShowAnnouncement, setShowAnnouncement])
 
+	// This is an Ollama-only build: force the active provider to Ollama, migrating
+	// away from any provider (e.g. the cloud "cline" provider) that a previous
+	// install may have persisted. Without this, an old config could keep prompting
+	// for a Cline login.
+	const didForceOllamaRef = useRef(false)
+	useEffect(() => {
+		if (!didHydrateState || didForceOllamaRef.current) {
+			return
+		}
+		const planProvider = apiConfiguration?.planModeApiProvider
+		const actProvider = apiConfiguration?.actModeApiProvider
+		if (planProvider !== "ollama" || actProvider !== "ollama") {
+			didForceOllamaRef.current = true
+			handleFieldsChange({ planModeApiProvider: "ollama", actModeApiProvider: "ollama" }).catch((error) =>
+				console.error("Failed to force Ollama provider:", error),
+			)
+		}
+	}, [didHydrateState, apiConfiguration?.planModeApiProvider, apiConfiguration?.actModeApiProvider, handleFieldsChange])
+
 	useEffect(() => {
 		if (!didHydrateState || showWelcome || !shouldShowAnnouncement || showAnnouncement) {
 			return
@@ -60,20 +77,12 @@ const AppContent = () => {
 		showUpdateAnnouncementModal()
 	}, [didHydrateState, showWelcome, shouldShowAnnouncement, showAnnouncement, showUpdateAnnouncementModal])
 
-	// Open the ClinePass subscription page once auth completes. Lives here (not in OnboardingView)
-	// because handleAuthCallback unmounts onboarding before the clineUser update arrives.
-	useEffect(() => {
-		if (clineUser?.uid) {
-			openClinePassSubscriptionIfPending(clineUser.appBaseUrl)
-		}
-	}, [clineUser?.uid, clineUser?.appBaseUrl])
-
 	if (!didHydrateState) {
 		return null
 	}
 
 	if (showWelcome) {
-		return <OnboardingView />
+		return <WelcomeView />
 	}
 
 	return (
@@ -82,14 +91,6 @@ const AppContent = () => {
 			{showHistory && <HistoryView onDone={hideHistory} />}
 			{showMarketplace && <MarketplaceView initialType={mcpTab ? "mcp" : undefined} onDone={closeMarketplaceView} />}
 			{showMcp && <McpView initialTab={mcpTab} onDone={closeMcpView} />}
-			{showAccount && (
-				<AccountView
-					activeOrganization={activeOrganization}
-					clineUser={clineUser}
-					onDone={hideAccount}
-					organizations={organizations}
-				/>
-			)}
 			{showWorktrees && <WorktreesView onDone={hideWorktrees} />}
 			{/* Do not conditionally load ChatView, it's expensive and there's state we don't want to lose (user input, disableInput, askResponse promise, etc.) */}
 			<ChatView

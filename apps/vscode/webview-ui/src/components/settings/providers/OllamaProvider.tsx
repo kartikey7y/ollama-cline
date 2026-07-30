@@ -8,11 +8,13 @@ import { useProviderConfig } from "@/hooks/useProviderConfig"
 import { useProviderModelSelection } from "@/hooks/useProviderModelSelection"
 import { ModelsServiceClient } from "@/services/grpc-client"
 import { ApiKeyField } from "../common/ApiKeyField"
-import { BaseUrlField } from "../common/BaseUrlField"
 import { DebouncedTextField } from "../common/DebouncedTextField"
 import OllamaModelPicker from "../OllamaModelPicker"
 import { useApiConfigurationHandlers } from "../utils/useApiConfigurationHandlers"
 import { useProviderApiKeyField } from "../utils/useProviderApiKeyField"
+
+/** Default local Ollama server. Prefilled so the happy path needs no config. */
+const DEFAULT_OLLAMA_BASE_URL = "http://localhost:11434"
 
 /**
  * Props for the OllamaProvider component
@@ -34,6 +36,12 @@ export const OllamaProvider = ({ showModelOptions, isPopup, currentMode }: Ollam
 	const [ollamaModels, setOllamaModels] = useState<string[]>([])
 
 	const ollamaBaseUrl = config?.baseUrl ?? apiConfiguration?.ollamaBaseUrl
+	// The URL actually used to talk to Ollama: falls back to the local default
+	// so models load and requests work out of the box without any config.
+	const effectiveBaseUrl = ollamaBaseUrl?.trim() || DEFAULT_OLLAMA_BASE_URL
+	// Only prompt for an API key when pointing at a non-local instance
+	// (e.g. Ollama Cloud). Local servers accept unauthenticated requests.
+	const isRemoteOllama = !/^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(effectiveBaseUrl)
 	// providers.json (config.contextWindow) is the source of truth; the legacy
 	// apiConfiguration string is a migration fallback.
 	const ollamaNumCtx = config?.contextWindow || Number.parseInt(apiConfiguration?.ollamaApiOptionsCtxNum || "", 10)
@@ -75,7 +83,7 @@ export const OllamaProvider = ({ showModelOptions, isPopup, currentMode }: Ollam
 		try {
 			const response = await ModelsServiceClient.getOllamaModels(
 				StringRequest.create({
-					value: ollamaBaseUrl || "",
+					value: effectiveBaseUrl,
 				}),
 			)
 			if (response && response.values) {
@@ -85,7 +93,7 @@ export const OllamaProvider = ({ showModelOptions, isPopup, currentMode }: Ollam
 			console.error("Failed to fetch Ollama models:", error)
 			setOllamaModels([])
 		}
-	}, [ollamaBaseUrl])
+	}, [effectiveBaseUrl])
 
 	useEffect(() => {
 		requestOllamaModels()
@@ -93,14 +101,18 @@ export const OllamaProvider = ({ showModelOptions, isPopup, currentMode }: Ollam
 
 	return (
 		<div className="flex flex-col gap-2">
-			<BaseUrlField
-				initialValue={ollamaBaseUrl}
-				label="Use custom base URL"
+			<DebouncedTextField
+				initialValue={ollamaBaseUrl || DEFAULT_OLLAMA_BASE_URL}
 				onChange={handleBaseUrlChange}
-				placeholder="Default: http://localhost:11434"
-			/>
+				placeholder="http://localhost:11434"
+				style={{ width: "100%" }}>
+				<span className="font-semibold">Ollama Base URL</span>
+			</DebouncedTextField>
+			<p className="text-xs mt-0 text-description">
+				Defaults to your local server. Change it to point at a remote or cloud Ollama instance.
+			</p>
 
-			{ollamaBaseUrl && (
+			{isRemoteOllama && (
 				<ApiKeyField
 					helpText="Optional API key for authenticated Ollama instances or cloud services. Leave empty for local installations."
 					initialValue={savedApiKeyMask}
@@ -182,7 +194,7 @@ export const OllamaProvider = ({ showModelOptions, isPopup, currentMode }: Ollam
 			{showModelOptions && (
 				<>
 					<DebouncedTextField
-						initialValue={apiConfiguration?.requestTimeoutMs ? apiConfiguration.requestTimeoutMs.toString() : "30000"}
+						initialValue={apiConfiguration?.requestTimeoutMs ? apiConfiguration.requestTimeoutMs.toString() : "300000"}
 						onChange={(value) => {
 							// Convert to number, with validation
 							const numValue = Number.parseInt(value, 10)
@@ -190,12 +202,13 @@ export const OllamaProvider = ({ showModelOptions, isPopup, currentMode }: Ollam
 								handleFieldChange("requestTimeoutMs", numValue)
 							}
 						}}
-						placeholder="Default: 30000 (30 seconds)"
+						placeholder="Default: 300000 (5 minutes)"
 						style={{ width: "100%" }}>
 						<span className="font-semibold">Request Timeout (ms)</span>
 					</DebouncedTextField>
 					<p className="text-xs mt-0 text-description">
-						Maximum time in milliseconds to wait for API responses before timing out.
+						Maximum time to wait for the model to start responding before timing out. Increase this for large local
+						models that are slow to load.
 					</p>
 				</>
 			)}
